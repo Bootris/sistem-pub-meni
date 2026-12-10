@@ -352,6 +352,20 @@
 
   // ---------- Događaji ----------
 
+  // Dodir na logo ponovo pokreće animaciju okretanja
+  const logoEl = $('#logo');
+  if (logoEl) {
+    const spin = () => {
+      logoEl.classList.remove('spin');
+      void logoEl.offsetWidth;
+      logoEl.classList.add('spin');
+    };
+    logoEl.addEventListener('click', spin);
+    logoEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); spin(); }
+    });
+  }
+
   function setTab(key, scroll) {
     if (!TABS.some((t) => t.key === key)) return;
     state.tab = key;
