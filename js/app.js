@@ -17,7 +17,10 @@
       note: 'Sve cene su u dinarima.',
       offline: 'Prikazan je poslednji sačuvan meni.',
       address: 'Adresa', hours: 'Radno vreme', phone: 'Telefon', wifi: 'Wi-Fi šifra',
-      cats: 'Kategorije'
+      cats: 'Kategorije',
+      search: 'Pretraži meni', clear: 'Obriši pretragu',
+      results: 'Rezultati pretrage',
+      none: (q) => 'Nema stavki za „' + q + '“.', noneHint: 'Probaj drugu reč ili obriši pretragu.'
     },
     en: {
       loading: 'Loading menu…',
@@ -26,7 +29,10 @@
       note: 'All prices are in Serbian dinars (RSD).',
       offline: 'Showing the last saved menu.',
       address: 'Address', hours: 'Opening hours', phone: 'Phone', wifi: 'Wi-Fi password',
-      cats: 'Categories'
+      cats: 'Categories',
+      search: 'Search the menu', clear: 'Clear search',
+      results: 'Search results',
+      none: (q) => 'Nothing matches “' + q + '”.', noneHint: 'Try another word or clear the search.'
     }
   };
 
@@ -43,8 +49,10 @@
   const menuEl = $('#menu');
   const catsEl = $('#cats');
   const footEl = $('#foot');
+  const qEl = $('#q');
+  const qxEl = $('#qx');
 
-  const state = { data: null, source: '', lang: 'sr', tab: CFG.defaultTab || (TABS[0] && TABS[0].key) };
+  const state = { data: null, source: '', lang: 'sr', q: '', tab: CFG.defaultTab || (TABS[0] && TABS[0].key) };
 
   const esc = (v) => String(v == null ? '' : v)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -192,7 +200,7 @@
     const name = pick(it.name, it.nameEn);
     const desc = pick(it.desc, it.descEn);
     const v = it.variants;
-    let html = '<li class="item">';
+    let html = '<li class="item' + (v.length > 1 ? ' multi' : '') + '">';
     if (v.length === 1) {
       html += '<div class="line"><span class="nm">' + esc(name) +
         (v[0].qty ? '<span class="q">' + esc(v[0].qty) + '</span>' : '') +
@@ -218,6 +226,11 @@
       b.setAttribute('aria-selected', String(b.dataset.tab === state.tab));
     });
     catsEl.setAttribute('aria-label', L().cats);
+    qEl.placeholder = L().search;
+    qEl.setAttribute('aria-label', L().search);
+    qxEl.setAttribute('aria-label', L().clear);
+    qxEl.hidden = !state.q;
+    document.body.classList.toggle('searching', !!state.q);
 
     if (!state.data) {
       catsEl.innerHTML = '';
@@ -226,16 +239,46 @@
       return;
     }
 
+    if (state.q) { renderSearch(); renderFoot(); return; }
+
     const cats = state.data[state.tab] || [];
     catsEl.innerHTML = cats.map((c, i) =>
       '<button type="button" data-target="c' + i + '">' + esc(pick(c.sr, c.en)) + '</button>').join('');
     menuEl.innerHTML = cats.length
-      ? cats.map((c, i) => '<section class="cat" id="c' + i + '"><h2>' + esc(pick(c.sr, c.en)) +
-          '</h2><ul class="items">' + c.items.map(itemHTML).join('') + '</ul></section>').join('') +
+      ? cats.map((c, i) => panelHTML('c' + i, pick(c.sr, c.en), c.items)).join('') +
         (CFG.sheetId && state.source !== 'live' ? '<p class="notice">' + esc(L().offline) + '</p>' : '')
       : '<p class="state">' + esc(L().empty) + '</p>';
     renderFoot();
     watchCats();
+  }
+
+  function panelHTML(id, title, items) {
+    return '<section class="cat" id="' + id + '" aria-label="' + esc(title) + '"><h2 class="plate">' + esc(title) +
+      '</h2><ul class="items">' + items.map(itemHTML).join('') + '</ul></section>';
+  }
+
+  // Pretraga kroz oba lista; radi i bez kvačica (sljiva nalazi Šljiva)
+  function renderSearch() {
+    const words = norm(state.q.replace(/\s+/g, ' ')) ? state.q.split(/\s+/).map(norm).filter(Boolean) : [];
+    const groups = [];
+    TABS.forEach((t) => {
+      (state.data[t.key] || []).forEach((c) => {
+        const hay = (it) => norm([it.name, it.nameEn, it.desc, it.descEn, c.sr, c.en].join(' '));
+        const hits = c.items.filter((it) => { const h = hay(it); return words.every((w) => h.includes(w)); });
+        if (hits.length) groups.push({ title: pick(c.sr, c.en), items: hits });
+      });
+    });
+    if (catObserver) catObserver.disconnect();
+    catsEl.innerHTML = '';
+    menuEl.innerHTML = groups.length
+      ? groups.map((g, i) => panelHTML('r' + i, g.title, g.items)).join('')
+      : '<p class="state"><strong>' + esc(L().none(state.q.trim())) + '</strong>' + esc(L().noneHint) + '</p>';
+  }
+
+  function swapIn() {
+    menuEl.classList.remove('swap');
+    void menuEl.offsetWidth;
+    menuEl.classList.add('swap');
   }
 
   function renderFoot() {
@@ -290,8 +333,10 @@
   function setTab(key, scroll) {
     if (!TABS.some((t) => t.key === key)) return;
     state.tab = key;
+    if (state.q) { state.q = ''; qEl.value = ''; }
     if (location.hash !== '#' + key) history.replaceState(null, '', '#' + key);
     render();
+    swapIn();
     if (scroll) {
       const top = catsEl.getBoundingClientRect().top + window.scrollY;
       if (window.scrollY > top) window.scrollTo({ top: top });
@@ -316,6 +361,28 @@
     if (!b) return;
     const sec = document.getElementById(b.dataset.target);
     if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
+  let qTimer = 0;
+  qEl.addEventListener('input', () => {
+    clearTimeout(qTimer);
+    qTimer = setTimeout(() => {
+      const was = !!state.q;
+      state.q = qEl.value.trim() ? qEl.value : '';
+      render();
+      if (was !== !!state.q) swapIn();
+    }, 120);
+  });
+  qEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { qEl.value = ''; qEl.dispatchEvent(new Event('input')); }
+    if (e.key === 'Enter') qEl.blur();
+  });
+  qxEl.addEventListener('click', () => {
+    qEl.value = '';
+    state.q = '';
+    render();
+    swapIn();
+    qEl.focus();
   });
 
   window.addEventListener('hashchange', () => {
