@@ -268,7 +268,6 @@
         if (hits.length) groups.push({ title: pick(c.sr, c.en), items: hits });
       });
     });
-    if (catObserver) catObserver.disconnect();
     catsEl.innerHTML = '';
     menuEl.innerHTML = groups.length
       ? groups.map((g, i) => panelHTML('r' + i, g.title, g.items)).join('')
@@ -302,9 +301,14 @@
     footEl.innerHTML = h;
   }
 
-  // Označava kategoriju koja je trenutno na ekranu
-  let catObserver = null;
+  // Označava kategoriju čija je ploča stigla do vrha, ispod trake kategorija
+  let activeId = '';
+  let lockUntil = 0;
+  let ticking = false;
+
   function setActiveCat(id) {
+    if (id === activeId) return;
+    activeId = id;
     let active = null;
     catsEl.querySelectorAll('button').forEach((b) => {
       const on = b.dataset.target === id;
@@ -316,16 +320,34 @@
       catsEl.scrollTo({ left: Math.max(0, left), behavior: 'smooth' });
     }
   }
-  function watchCats() {
-    if (catObserver) catObserver.disconnect();
+
+  function updateActive() {
+    ticking = false;
+    if (Date.now() < lockUntil) return;
     const secs = menuEl.querySelectorAll('.cat');
-    if (!secs.length) return;
-    setActiveCat(secs[0].id);
-    if (!('IntersectionObserver' in window)) return;
-    catObserver = new IntersectionObserver((entries) => {
-      entries.forEach((e) => { if (e.isIntersecting) setActiveCat(e.target.id); });
-    }, { rootMargin: '-35% 0px -60% 0px' });
-    secs.forEach((s) => catObserver.observe(s));
+    if (!secs.length || state.q) return;
+    // linija malo ispod trake: ploča je aktivna tek kad pređe tu liniju
+    const base = catsEl.getBoundingClientRect().bottom + 40;
+    // pri dnu stranice kratke kategorije ne mogu da stignu do vrha, pa se linija
+    // postepeno spušta i uključuje ih redom kako gost skroluje dalje
+    const vh = window.innerHeight;
+    const left = document.documentElement.scrollHeight - vh - window.scrollY;
+    const zone = vh * 0.6;
+    const line = left < zone ? base + (1 - Math.max(0, left) / zone) * (vh - 120 - base) : base;
+    let current = secs[0].id;
+    secs.forEach((sec) => { if (sec.getBoundingClientRect().top <= line) current = sec.id; });
+    setActiveCat(current);
+  }
+
+  window.addEventListener('scroll', () => {
+    if (!ticking) { ticking = true; requestAnimationFrame(updateActive); }
+  }, { passive: true });
+
+  function watchCats() {
+    activeId = '';
+    lockUntil = 0;
+    const first = menuEl.querySelector('.cat');
+    if (first) updateActive();
   }
 
   // ---------- Događaji ----------
@@ -360,7 +382,11 @@
     const b = e.target.closest('button[data-target]');
     if (!b) return;
     const sec = document.getElementById(b.dataset.target);
-    if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (!sec) return;
+    // posle klika ostaje označena izabrana kategorija dok se stranica ne zaustavi
+    lockUntil = Date.now() + 1200;
+    setActiveCat(sec.id);
+    sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 
   let qTimer = 0;
@@ -383,6 +409,11 @@
     render();
     swapIn();
     qEl.focus();
+  });
+
+  // ručno pomeranje prekida zaključavanje posle klika
+  ['wheel', 'touchmove', 'keydown'].forEach((ev) => {
+    window.addEventListener(ev, () => { if (lockUntil) lockUntil = 0; }, { passive: true });
   });
 
   window.addEventListener('hashchange', () => {
