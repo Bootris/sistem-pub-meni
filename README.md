@@ -36,7 +36,7 @@ Pravila:
 
 ## Prvo podešavanje
 
-1. **Podeli tabelu**: Share > General access > Anyone with the link > Viewer. Bez ovoga sajt ne može da čita tabelu i prikazuje rezervnu kopiju iz `data/menu.json`.
+1. **Deljenje tabele**: urađeno 10.12.2026 (Anyone with the link: Viewer). Ako se ikad vrati na Restricted, sajt prestaje da čita tabelu i prikazuje rezervnu kopiju iz `data/menu.json`.
 2. Džoniju daj pristup kao Editor (Share > dodaj njegov mejl).
 3. Upiši adresu, radno vreme, telefon i linkove u `js/config.js` (polje `info`). Prazna polja se ne prikazuju.
 
@@ -49,9 +49,26 @@ Bilo koji statički hosting. Najlakše:
 
 Posle toga poveži domen ili poddomen (na primer `meni.sistempub.rs`).
 
+## Cloudflare Pages
+
+1. Cloudflare > Workers & Pages > Create > Pages > Connect to Git, izaberi ovaj repo.
+2. Project name: `sistempub-meni` (od toga zavisi link i QR kod).
+3. Framework preset: None. Build command: prazno. Build output directory: `/`.
+4. Save and Deploy. Sajt je na https://sistempub-meni.pages.dev/
+
+Svaki push na `main` automatski objavljuje novu verziju sajta. Za promenu cena push nije potreban, dovoljna je izmena u tabeli.
+
 ## QR kod
 
-QR kod pravi tek kad je link konačan, i to od tog fiksnog linka. Link se nikad ne menja, pa QR ne mora ponovo da se štampa kad se promene cene. Za štampu koristi `assets/logo-print.svg`.
+Folder `qr/` sadrži QR kod za https://sistempub-meni.pages.dev/
+
+- `qr-sistem-pub.png`: 2460 px sa logom u sredini, za štampu
+- `qr-sistem-pub.svg`: vektor sa logom
+- `qr-sistem-pub-bez-loga.svg`: čist vektor, ako štamparija traži bez slike
+
+Kod ima najjaču korekciju grešaka (H), pa se čita i sa logom preko sredine. Preporučena veličina na štampi je najmanje 3 x 3 cm. Link se nikad ne menja, pa QR ne mora ponovo da se štampa kad se promene cene.
+
+Ako Cloudflare da drugi link (zato što je ime zauzeto), QR mora ponovo da se napravi za taj link. Pre štampe skeniraj QR telefonom i proveri da otvara meni.
 
 ## Lokalno testiranje
 
