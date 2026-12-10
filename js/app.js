@@ -352,14 +352,27 @@
 
   // ---------- Događaji ----------
 
-  // Dodir na logo ponovo pokreće animaciju okretanja
+  // Dodir na logo pokreće mehanizam: veliki zupčanik (19 zubaca) ide u smeru kazaljke,
+  // mali (21 zub) suprotno, brzinom kao da su spojeni. Svaki dodir doda 3 zupca.
   const logoEl = $('#logo');
   if (logoEl) {
-    const spin = () => {
-      logoEl.classList.remove('spin');
-      void logoEl.offsetWidth;
-      logoEl.classList.add('spin');
+    const big = logoEl.querySelector('.gear-big');
+    const small = logoEl.querySelector('.gear-small');
+    const STEP = 360 / 19 * 3;
+    let angle = -STEP;
+    const apply = () => {
+      big.style.transform = 'rotate(' + angle + 'deg)';
+      small.style.transform = 'rotate(' + (-angle * 19 / 21) + 'deg)';
     };
+    // pri otvaranju menija zupčanici se okrenu zajedno sa logom
+    big.style.transition = small.style.transition = 'none';
+    apply();
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      big.style.transition = small.style.transition = '';
+      angle = 0;
+      apply();
+    }));
+    const spin = () => { angle += STEP; apply(); };
     logoEl.addEventListener('click', spin);
     logoEl.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); spin(); }
