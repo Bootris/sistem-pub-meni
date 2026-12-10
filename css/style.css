@@ -22,7 +22,7 @@
   --rivet: radial-gradient(circle closest-side, #fbe3a8 0 16%, #d29b48 42%, #6b4a1d 82%, rgba(0, 0, 0, .5) 92%, transparent 100%);
 }
 * { box-sizing: border-box; min-width: 0; }
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; overflow-x: clip; }
 body {
   margin: 0;
   min-height: 100vh;
@@ -48,6 +48,8 @@ button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
   margin: 0 auto;
   padding: calc(env(safe-area-inset-top) + 22px) 16px 18px;
   text-align: center;
+  /* brazde ploče su šire od ekrana; ovo ih seče da stranica ne može da se pomeri u stranu */
+  overflow: hidden;
 }
 .hero::before {
   content: "";
