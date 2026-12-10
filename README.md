@@ -62,11 +62,13 @@ Svaki push na `main` automatski objavljuje novu verziju sajta. Za promenu cena p
 
 Folder `qr/` sadrži QR kod za https://sistempub-meni.pages.dev/
 
-- `qr-sistem-pub.png`: 2460 px sa logom u sredini, za štampu
-- `qr-sistem-pub.svg`: vektor sa logom
-- `qr-sistem-pub-bez-loga.svg`: čist vektor, ako štamparija traži bez slike
+- `qr-sistem-pub.pdf`: za štamparije, ceo vektor (QR i logo), 60 x 60 mm, može da se uveća bez gubitka kvaliteta
+- `qr-sistem-pub.svg`: isto kao PDF, za dizajnere
+- `qr-sistem-pub.png`: 2460 px, za brzu štampu ili slanje
 
-Kod ima najjaču korekciju grešaka (H), pa se čita i sa logom preko sredine. Preporučena veličina na štampi je najmanje 3 x 3 cm. Link se nikad ne menja, pa QR ne mora ponovo da se štampa kad se promene cene.
+Logo je obavezan na svim verzijama. Kod ima najjaču korekciju grešaka (H), pa se čita i sa logom preko sredine.
+
+Za novi link: `python3 qr/napravi_qr.py https://novi-link/ qr/` (treba `pip install segno cairosvg opencv-python-headless pillow`). Skripta na kraju proveri da se kod čita. Preporučena veličina na štampi je najmanje 3 x 3 cm. Link se nikad ne menja, pa QR ne mora ponovo da se štampa kad se promene cene.
 
 Ako Cloudflare da drugi link (zato što je ime zauzeto), QR mora ponovo da se napravi za taj link. Pre štampe skeniraj QR telefonom i proveri da otvara meni.
 
