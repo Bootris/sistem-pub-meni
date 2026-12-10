@@ -1,0 +1,342 @@
+// Sistem Pub digitalni meni
+// Čita listove iz Google tabele (gviz CSV). Ako tabela nije dostupna,
+// prikazuje poslednji meni sačuvan u pregledaču, pa data/menu.json.
+{
+  'use strict';
+
+  const CFG = window.MENU_CONFIG || {};
+  const TABS = CFG.tabs || [];
+  const CACHE_KEY = 'sistempub-menu-v1';
+  const LANG_KEY = 'sistempub-lang';
+
+  const T = {
+    sr: {
+      loading: 'Učitavanje menija…',
+      empty: 'Meni trenutno nije dostupan. Pitajte konobara.',
+      currency: 'din',
+      note: 'Sve cene su u dinarima.',
+      offline: 'Prikazan je poslednji sačuvan meni.',
+      address: 'Adresa', hours: 'Radno vreme', phone: 'Telefon', wifi: 'Wi-Fi šifra',
+      cats: 'Kategorije'
+    },
+    en: {
+      loading: 'Loading menu…',
+      empty: 'The menu is not available right now. Please ask your waiter.',
+      currency: 'RSD',
+      note: 'All prices are in Serbian dinars (RSD).',
+      offline: 'Showing the last saved menu.',
+      address: 'Address', hours: 'Opening hours', phone: 'Phone', wifi: 'Wi-Fi password',
+      cats: 'Categories'
+    }
+  };
+
+  // Nazivi kolona u tabeli, posle uklanjanja kvačica, razmaka i zagrada
+  const COLS = {
+    kategorija: 'cat', kategorijaen: 'catEn',
+    naziv: 'name', naziven: 'nameEn',
+    opis: 'desc', opisen: 'descEn',
+    kolicina: 'qty', cenarsd: 'price', cena: 'price',
+    imanastanju: 'stock'
+  };
+
+  const $ = (s) => document.querySelector(s);
+  const menuEl = $('#menu');
+  const catsEl = $('#cats');
+  const footEl = $('#foot');
+
+  const state = { data: null, source: '', lang: 'sr', tab: CFG.defaultTab || (TABS[0] && TABS[0].key) };
+
+  const esc = (v) => String(v == null ? '' : v)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+  const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]/g, '');
+
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* bez memorije */ } }
+  };
+
+  // ---------- Podaci ----------
+
+  function parseCSV(text) {
+    const rows = [];
+    let row = [], f = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) {
+        if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; }
+        else f += c;
+      } else if (c === '"') q = true;
+      else if (c === ',') { row.push(f); f = ''; }
+      else if (c === '\n') { row.push(f); rows.push(row); row = []; f = ''; }
+      else if (c !== '\r') f += c;
+    }
+    if (f || row.length) { row.push(f); rows.push(row); }
+    return rows;
+  }
+
+  function rowsToObjects(rows) {
+    const head = rows[0] || [];
+    return rows.slice(1).map((r) => {
+      const o = {};
+      head.forEach((h, i) => { o[h] = r[i]; });
+      return o;
+    });
+  }
+
+  function parsePrice(v) {
+    if (typeof v === 'number') return Math.round(v);
+    const s = String(v || '').trim().replace(/[.,]\d{1,2}$/, '');
+    const n = parseInt(s.replace(/[^\d]/g, ''), 10);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  // Pretvara red iz tabele u stavku menija; vraća null za prazne i skrivene redove
+  function toItem(obj) {
+    const it = {};
+    Object.keys(obj).forEach((k) => {
+      const key = COLS[norm(k)];
+      if (key) it[key] = String(obj[k] == null ? '' : obj[k]).trim();
+    });
+    if (!it.name || !it.cat) return null;
+    const stock = norm(it.stock);
+    if (stock === 'ne' || stock === 'no' || stock === 'false') return null;
+    it.price = parsePrice(it.price);
+    return it;
+  }
+
+  function buildData(raw) {
+    const out = {};
+    TABS.forEach((t) => {
+      const list = (raw[t.sheet] || []).map(toItem).filter(Boolean);
+      const cats = [];
+      const byCat = new Map();
+      list.forEach((it) => {
+        let c = byCat.get(it.cat);
+        if (!c) { c = { sr: it.cat, en: it.catEn || it.cat, items: [] }; byCat.set(it.cat, c); cats.push(c); }
+        // Isti naziv i opis u susednim redovima = jedna stavka sa više količina
+        const last = c.items[c.items.length - 1];
+        if (last && last.name === it.name && last.desc === (it.desc || '')) {
+          last.variants.push({ qty: it.qty || '', price: it.price });
+        } else {
+          c.items.push({
+            name: it.name, nameEn: it.nameEn || '', desc: it.desc || '', descEn: it.descEn || '',
+            variants: [{ qty: it.qty || '', price: it.price }]
+          });
+        }
+      });
+      out[t.key] = cats;
+    });
+    return out;
+  }
+
+  const hasItems = (raw) => TABS.some((t) => (raw[t.sheet] || []).some((o) => toItem(o)));
+
+  async function fetchSheet(sheet) {
+    const url = 'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(CFG.sheetId) +
+      '/gviz/tq?tqx=out:csv&headers=1&sheet=' + encodeURIComponent(sheet) +
+      '&_=' + Math.floor(Date.now() / 60000);
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 8000);
+    try {
+      const res = await fetch(url, { signal: ctl.signal, cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const text = await res.text();
+      if (/^\s*</.test(text)) throw new Error('Tabela nije javna');
+      return rowsToObjects(parseCSV(text));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function loadRaw() {
+    if (CFG.sheetId) {
+      try {
+        const lists = await Promise.all(TABS.map((t) => fetchSheet(t.sheet)));
+        const raw = {};
+        TABS.forEach((t, i) => { raw[t.sheet] = lists[i]; });
+        if (hasItems(raw)) {
+          store.set(CACHE_KEY, JSON.stringify(raw));
+          return { raw, source: 'live' };
+        }
+      } catch (e) {
+        console.warn('[meni] Google tabela nije dostupna:', e.message);
+      }
+    }
+    const cached = store.get(CACHE_KEY);
+    if (cached) {
+      try { return { raw: JSON.parse(cached), source: 'cache' }; } catch (e) { /* oštećeno */ }
+    }
+    if (window.MENU_SNAPSHOT) return { raw: window.MENU_SNAPSHOT, source: 'snapshot' };
+    try {
+      const res = await fetch('data/menu.json', { cache: 'no-cache' });
+      if (res.ok) return { raw: await res.json(), source: 'snapshot' };
+    } catch (e) { /* nema fajla */ }
+    return { raw: null, source: '' };
+  }
+
+  // ---------- Prikaz ----------
+
+  const L = () => T[state.lang];
+  const pick = (sr, en) => (state.lang === 'en' && en ? en : sr);
+  const fmtPrice = (p) => (p == null ? '' : p.toLocaleString('sr-RS'));
+
+  function priceHTML(p) {
+    if (p == null) return '';
+    return '<span class="pr">' + esc(fmtPrice(p)) + '<small>' + esc(L().currency) + '</small></span>';
+  }
+
+  function itemHTML(it) {
+    const name = pick(it.name, it.nameEn);
+    const desc = pick(it.desc, it.descEn);
+    const v = it.variants;
+    let html = '<li class="item">';
+    if (v.length === 1) {
+      html += '<div class="line"><span class="nm">' + esc(name) +
+        (v[0].qty ? '<span class="q">' + esc(v[0].qty) + '</span>' : '') +
+        '</span><span class="lead"></span>' + priceHTML(v[0].price) + '</div>';
+      if (desc) html += '<p class="ds">' + esc(desc) + '</p>';
+    } else {
+      html += '<div class="nm">' + esc(name) + '</div>';
+      if (desc) html += '<p class="ds">' + esc(desc) + '</p>';
+      html += v.map((x) => '<div class="line sub"><span class="q">' + esc(x.qty || '') +
+        '</span><span class="lead"></span>' + priceHTML(x.price) + '</div>').join('');
+    }
+    return html + '</li>';
+  }
+
+  function render() {
+    document.documentElement.lang = state.lang;
+    document.querySelectorAll('.lang button').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.lang === state.lang));
+    });
+    document.querySelectorAll('.tabs button').forEach((b) => {
+      const t = TABS.find((x) => x.key === b.dataset.tab);
+      if (t && t.label) b.textContent = t.label[state.lang] || t.label.sr;
+      b.setAttribute('aria-selected', String(b.dataset.tab === state.tab));
+    });
+    catsEl.setAttribute('aria-label', L().cats);
+
+    if (!state.data) {
+      catsEl.innerHTML = '';
+      menuEl.innerHTML = '<p class="state">' + esc(state.source === 'loading' ? L().loading : L().empty) + '</p>';
+      renderFoot();
+      return;
+    }
+
+    const cats = state.data[state.tab] || [];
+    catsEl.innerHTML = cats.map((c, i) =>
+      '<button type="button" data-target="c' + i + '">' + esc(pick(c.sr, c.en)) + '</button>').join('');
+    menuEl.innerHTML = cats.length
+      ? cats.map((c, i) => '<section class="cat" id="c' + i + '"><h2>' + esc(pick(c.sr, c.en)) +
+          '</h2><ul class="items">' + c.items.map(itemHTML).join('') + '</ul></section>').join('') +
+        (CFG.sheetId && state.source !== 'live' ? '<p class="notice">' + esc(L().offline) + '</p>' : '')
+      : '<p class="state">' + esc(L().empty) + '</p>';
+    renderFoot();
+    watchCats();
+  }
+
+  function renderFoot() {
+    const i = CFG.info || {};
+    const l = L();
+    let h = '<p>' + esc(l.note) + '</p>';
+    if (i.address) {
+      h += '<p><strong>' + esc(l.address) + ':</strong> ' +
+        (i.mapsUrl ? '<a href="' + esc(i.mapsUrl) + '" target="_blank" rel="noopener">' + esc(i.address) + '</a>' : esc(i.address)) + '</p>';
+    }
+    const hours = pick(i.hours, i.hoursEn);
+    if (hours) h += '<p><strong>' + esc(l.hours) + ':</strong> ' + esc(hours) + '</p>';
+    if (i.phone) {
+      h += '<p><strong>' + esc(l.phone) + ':</strong> <a href="tel:' + esc(i.phone.replace(/[^\d+]/g, '')) + '">' + esc(i.phone) + '</a></p>';
+    }
+    if (i.wifi) h += '<p><strong>' + esc(l.wifi) + ':</strong> ' + esc(i.wifi) + '</p>';
+    const soc = [];
+    if (i.instagram) soc.push('<a href="' + esc(i.instagram) + '" target="_blank" rel="noopener">Instagram</a>');
+    if (i.facebook) soc.push('<a href="' + esc(i.facebook) + '" target="_blank" rel="noopener">Facebook</a>');
+    if (soc.length) h += '<div class="soc">' + soc.join('') + '</div>';
+    footEl.innerHTML = h;
+  }
+
+  // Označava kategoriju koja je trenutno na ekranu
+  let catObserver = null;
+  function setActiveCat(id) {
+    let active = null;
+    catsEl.querySelectorAll('button').forEach((b) => {
+      const on = b.dataset.target === id;
+      b.classList.toggle('on', on);
+      if (on) active = b;
+    });
+    if (active) {
+      const left = active.offsetLeft - (catsEl.clientWidth - active.offsetWidth) / 2;
+      catsEl.scrollTo({ left: Math.max(0, left), behavior: 'smooth' });
+    }
+  }
+  function watchCats() {
+    if (catObserver) catObserver.disconnect();
+    const secs = menuEl.querySelectorAll('.cat');
+    if (!secs.length) return;
+    setActiveCat(secs[0].id);
+    if (!('IntersectionObserver' in window)) return;
+    catObserver = new IntersectionObserver((entries) => {
+      entries.forEach((e) => { if (e.isIntersecting) setActiveCat(e.target.id); });
+    }, { rootMargin: '-35% 0px -60% 0px' });
+    secs.forEach((s) => catObserver.observe(s));
+  }
+
+  // ---------- Događaji ----------
+
+  function setTab(key, scroll) {
+    if (!TABS.some((t) => t.key === key)) return;
+    state.tab = key;
+    if (location.hash !== '#' + key) history.replaceState(null, '', '#' + key);
+    render();
+    if (scroll) {
+      const top = catsEl.getBoundingClientRect().top + window.scrollY;
+      if (window.scrollY > top) window.scrollTo({ top: top });
+    }
+  }
+
+  document.querySelector('.tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-tab]');
+    if (b) setTab(b.dataset.tab, true);
+  });
+
+  document.querySelector('.lang').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-lang]');
+    if (!b || !T[b.dataset.lang]) return;
+    state.lang = b.dataset.lang;
+    store.set(LANG_KEY, state.lang);
+    render();
+  });
+
+  catsEl.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-target]');
+    if (!b) return;
+    const sec = document.getElementById(b.dataset.target);
+    if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
+  window.addEventListener('hashchange', () => {
+    const k = location.hash.slice(1);
+    if (k && k !== state.tab) setTab(k, false);
+  });
+
+  // ---------- Start ----------
+
+  const params = new URLSearchParams(location.search);
+  const wantLang = params.get('lang') || store.get(LANG_KEY) || CFG.defaultLang || 'sr';
+  state.lang = T[wantLang] ? wantLang : 'sr';
+  const hashTab = location.hash.slice(1);
+  if (TABS.some((t) => t.key === hashTab)) state.tab = hashTab;
+
+  state.source = 'loading';
+  render();
+
+  loadRaw().then(({ raw, source }) => {
+    state.source = source;
+    state.data = raw ? buildData(raw) : null;
+    render();
+  });
+}
